@@ -1,0 +1,92 @@
+name: app.valencrm.com
+
+# ValenCRM web uygulamasını emlak-crm-mobil deposundan derleyip app.valencrm.com'da yayınlar.
+# Kaynak dalda yeni bir değişiklik varsa 30 dakikada bir kendiliğinden yeniden yayınlar.
+# Eski adres (fztg2h6ztt-debug.github.io/emlak-crm-mobil) ve Mostar demosu bu işten etkilenmez.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '7,37 * * * *'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  KAYNAK_DEPO: fztg2h6ztt-debug/emlak-crm-mobil
+  KAYNAK_DAL: claude/instagram-crm-clone-3c03st
+
+jobs:
+  derle:
+    runs-on: ubuntu-latest
+    outputs:
+      atla: ${{ steps.kaynak.outputs.atla }}
+    steps:
+      - name: Kaynak sürümü
+        id: kaynak
+        run: |
+          SHA=$(git ls-remote "https://github.com/$KAYNAK_DEPO" "refs/heads/$KAYNAK_DAL" | cut -f1)
+          test -n "$SHA"
+          CANLI=$(curl -fsS --max-time 20 https://app.valencrm.com/kaynak.txt 2>/dev/null | tr -d '[:space:]' || true)
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "$SHA" = "$CANLI" ]; then
+            echo "atla=true" >> "$GITHUB_OUTPUT"
+            echo "Canlıdaki sürüm güncel ($SHA)."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.kaynak.outputs.atla != 'true'
+        with:
+          repository: ${{ env.KAYNAK_DEPO }}
+          ref: ${{ steps.kaynak.outputs.sha }}
+
+      - uses: actions/setup-node@v4
+        if: steps.kaynak.outputs.atla != 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Paketler
+        if: steps.kaynak.outputs.atla != 'true'
+        run: npm ci
+
+      - name: Web sürümünü kök adrese derle
+        if: steps.kaynak.outputs.atla != 'true'
+        run: |
+          # Derleme betiği taban adresi /emlak-crm-mobil varsayar; burada kök (/) için boş taban verilir.
+          sed -i "s#process.env.WEB_BASE_URL || '/emlak-crm-mobil'#process.env.WEB_BASE_URL ?? '/emlak-crm-mobil'#" scripts/build-pages.js
+          grep -q "WEB_BASE_URL ?? " scripts/build-pages.js
+          # Firma sürümleri (Mostar vb.) ve ayrı uygulamalar bu adrese taşınmaz.
+          rm -rf docs
+          WEB_BASE_URL= node scripts/build-pages.js
+          rm -rf docs/mostar docs/fg-hair
+          echo "${{ steps.kaynak.outputs.sha }}" > docs/kaynak.txt
+
+      - name: Kontrol
+        if: steps.kaynak.outputs.atla != 'true'
+        run: |
+          test -f docs/index.html && test -f docs/404.html && test -f docs/kvkk.html && test -f docs/gizlilik.html && test -f docs/kosullar.html
+          if grep -q '/emlak-crm-mobil/_expo' docs/index.html; then echo "Taban adres hâlâ eski"; exit 1; fi
+          grep -o 'src="[^"]*_expo[^"]*"' docs/index.html | head -3
+
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.kaynak.outputs.atla != 'true'
+        with:
+          path: docs
+
+  yayinla:
+    needs: derle
+    if: needs.derle.outputs.atla != 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.dagit.outputs.page_url }}
+    steps:
+      - id: dagit
+        uses: actions/deploy-pages@v4
