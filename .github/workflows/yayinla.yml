@@ -5,6 +5,8 @@ name: app.valencrm.com
 # Eski adres (fztg2h6ztt-debug.github.io/emlak-crm-mobil) ve Mostar demosu bu işten etkilenmez.
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: '7,37 * * * *'
@@ -16,7 +18,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 env:
   KAYNAK_DEPO: fztg2h6ztt-debug/emlak-crm-mobil
